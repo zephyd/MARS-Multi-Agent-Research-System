@@ -455,13 +455,26 @@ class CodingAgentSession:
                 parent_activity=self.activity.id,
                 **{k: self.activity.record.get(k) for k in ('family', 'iteration')},
             )
-        elif kind in {'tool_result', 'tool_output', 'tool_error'} and identifier in self.tool_activities:
+        elif kind in {'result', 'tool_result', 'tool_output', 'tool_error'} and identifier in self.tool_activities:
             item = self.tool_activities[identifier]
             if item.record['status'] != 'running':
                 return
             if kind == 'tool_output':
                 item.record['output'] = (item.record.get('output') or '') + json.dumps(event, ensure_ascii=False) + '\n'
                 item.delta({})
+            elif kind == 'result':
+                result = event.get('result')
+                if isinstance(result, dict):
+                    content = result.get('content')
+                    output = content if isinstance(content, str) else result
+                    error = (
+                        str(result.get('error') or result.get('content') or event)
+                        if result.get('success') is False
+                        else None
+                    )
+                else:
+                    output, error = event, None
+                item.finish(output, error=error)
             else:
                 item.finish(event, error=str(event.get('error') or event) if kind == 'tool_error' else None)
 
