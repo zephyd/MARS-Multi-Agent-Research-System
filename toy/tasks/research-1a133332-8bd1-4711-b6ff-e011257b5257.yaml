@@ -1,0 +1,48 @@
+discussion_id: discussion-130312460e084cce8cac269d479827f0
+objective: 优化性能
+title: 优化性能
+targets:
+  gates:
+  - metric: val_mse
+    max_worse: 0.0
+    direction: lower
+constraints: []
+external_research: true
+budget:
+  proposers: 3
+  routes: 2
+  research_sources: 6
+  debate_rounds: 2
+  repair_turns: 2
+  codingagent_minutes: 10
+  step1_minutes: 45
+  max_iterations_per_route: 3
+  max_step1_rounds: 1
+  step_retries: 2
+  step_retry_seconds: 1800
+  retry_backoff_seconds: 2
+  format_repairs: 2
+  auto_resume_attempts: 2
+  screen:
+    steps: 500
+    seeds:
+    - 1
+    - 2
+    - 3
+    margin_floor: 0.0001
+  verify:
+    steps: 2000
+    seed: 1
+  prequick:
+    dataset: clean
+    steps: 200
+    gates:
+    - metric: val_mse
+      max: 1.0
+  hours: 24
+approval_mode: key_nodes
+human_approval: true
+execution:
+  decision_ids:
+  - D2da82760de2476574512655178926634
+  - Db9288cfc8f3c1a2345b5daac28d882e5

@@ -1,0 +1,58 @@
+discussion_id: discussion-59727f6e6c1b4fdc935a928033dad8d5
+objective: '优化性能，在参数量受限的前提下降低验证误差
+
+  参数个数为次要指标，越低越好
+
+  硬约束：特征个数不超过 4
+
+  「无噪声数据」和「含噪声数据」两份数据都要看
+
+  验收口径：两份数据上的验证误差都下降才算达标，不允许一份退让、另一份改进
+
+  可调整范围都可以，既包括学习率等训练设置，也包括模型结构本身'
+title: 优化性能，在参数量受限的前提下降低验证误差
+targets:
+  gates:
+  - metric: val_mse
+    max_worse: 0.0
+    direction: lower
+constraints: []
+external_research: true
+budget:
+  proposers: 3
+  routes: 2
+  research_sources: 6
+  debate_rounds: 2
+  repair_turns: 2
+  codingagent_minutes: 10
+  step1_minutes: 45
+  max_iterations_per_route: 3
+  max_step1_rounds: 1
+  step_retries: 2
+  step_retry_seconds: 1800
+  retry_backoff_seconds: 2
+  format_repairs: 2
+  auto_resume_attempts: 2
+  screen:
+    steps: 500
+    seeds:
+    - 1
+    - 2
+    - 3
+    margin_floor: 0.0001
+  verify:
+    steps: 2000
+    seed: 1
+  prequick:
+    dataset: clean
+    steps: 200
+    gates:
+    - metric: val_mse
+      max: 1.0
+  hours: 24
+approval_mode: key_nodes
+human_approval: true
+execution:
+  decision_ids:
+  - Dc66e9c62a95f7396b634f2131f4648f3
+  - D44a4a0042f3023029826e3735608f02a
