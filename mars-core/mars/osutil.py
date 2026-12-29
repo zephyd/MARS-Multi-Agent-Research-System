@@ -22,8 +22,9 @@ def retry_sharing(operation, *args, **kwargs):
             return operation(*args, **kwargs)
         except OSError as error:
             code = getattr(error, 'winerror', None)
-            # The Windows CRT used by open() can discard the native sharing code and return only EACCES.
-            retryable = code in (32, 33) or (WINDOWS and code is None and error.errno == errno.EACCES)
+            # The Windows CRT used by open() can discard the native sharing code and return only EACCES,
+            # and MoveFileExW (os.replace) returns WinError 5 when another process briefly holds the target open.
+            retryable = code in (5, 32, 33) or (WINDOWS and code is None and error.errno == errno.EACCES)
             if delay is None or not retryable:
                 raise
             time.sleep(delay)
