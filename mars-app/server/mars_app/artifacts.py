@@ -559,7 +559,7 @@ def routes(run_dir: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     found = []
     step2 = run_dir / "step2"
     # Route directories are proposal ids (P31, U00); step2/plots holds the baseline images, not a route.
-    for directory in sorted(p for p in step2.glob("[A-Z]*") if p.is_dir()) if step2.exists() else []:
+    for directory in sorted(p for p in step2.glob("[A-Z]*") if p.is_dir() and p.name[:1].isupper()) if step2.exists() else []:
         records = []
         for item in directory.glob("i*/record.json"):
             record = _iteration_record(item)

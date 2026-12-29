@@ -1304,7 +1304,7 @@ def add_route_note(run_id: str, route: str, text: str, *, project_root: str | Pa
 def route_summaries(run_id: str, *, project_root: str | Path | None = None) -> builtins.list[dict[str, Any]]:
     summaries, run = [], _run_path(run_id, project_root)
     for route_dir in sorted((run / "step2").glob("[A-Z]*")):
-        if not route_dir.is_dir():
+        if not route_dir.is_dir() or not route_dir.name[:1].isupper():
             continue
         _route_path(run_id, route_dir.name, project_root)
         iterations = []

@@ -335,7 +335,7 @@ def control_request(root: Path, args: dict) -> dict:
     if run is None or not (run / 'contract.yaml').is_file():
         raise ValueError('没有这次研究的记录，请说明要控制哪一次研究')
     if args['operation'] in ('pause_route', 'resume_route'):
-        routes = sorted(path.name for path in (run / 'step2').glob('[A-Z]*') if path.is_dir())
+        routes = sorted(path.name for path in (run / 'step2').glob('[A-Z]*') if path.is_dir() and path.name[:1].isupper())
         if args.get('route') not in routes:
             raise ValueError('这次研究没有这条路线，现有路线：' + ('、'.join(routes) or '尚无'))
     if args['operation'] == 'set_approval' and not args.get('mode'):
@@ -713,7 +713,9 @@ def ask(project_root, text: str, context: dict | None = None, *, registry=None, 
             key: summary.get(key) for key in ('title', 'state', 'current_step', 'error', 'result_level', 'stop_reason')
         }
         context['selected_research']['routes'] = sorted(
-            path.name for path in (Scope(root).run(context['object']) / 'step2').glob('[A-Z]*') if path.is_dir()
+            path.name
+            for path in (Scope(root).run(context['object']) / 'step2').glob('[A-Z]*')
+            if path.is_dir() and path.name[:1].isupper()
         )
         digest = dump(compact(summary, location='summary'))
         entries.append(
