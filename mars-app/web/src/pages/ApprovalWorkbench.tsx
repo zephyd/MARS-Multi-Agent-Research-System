@@ -14,26 +14,42 @@ import { Step1StoryView, type Step1Story } from '../components/EvolutionStory';
 import { PretestResult } from '../components/PretestResult';
 import { ProposalExceptions } from '../components/ProposalExceptions';
 
-export function ApprovalWorkbench({ run, onDone, round, sidebarWidth = 248 }: { run: RunDetail; onDone: () => void; round?: string; sidebarWidth?: number }) {
+export function ApprovalWorkbench({ run, onDone, round, reselect = false, sidebarWidth = 248 }: { run: RunDetail; onDone: () => void; round?: string; reselect?: boolean; sidebarWidth?: number }) {
   run = normalizeRun(run);
   const confirm = useConfirm();
   const t = useT();
   const { current } = useProjects();
   const [approval, setApproval] = useState<Approval | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [retryIds, setRetryIds] = useState<string[]>([]);
   const [view, setView] = useState('');
   const [tab, setTab] = useState<'detail' | 'compare'>('detail');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const viewer = useSplit('mars.approval.viewer', 520, 300, () => Math.max(300, window.innerWidth - sidebarWidth - 12 - (window.innerWidth < 1100 ? 300 : 420)), 'after');
+  const routeFor = (pid: string) => run.routes.find((r) => r.id === pid || r.id === `F${(round ?? '').replace(/^r/, '')}_${pid}`);
+  const retriesFor = (pid: string) => run.routes.filter((r) => r.id.startsWith(`${pid}-retry`));
   useEffect(() => {
     let alive = true;
     (round ? api.proposals(run.id, round) : api.approval(run.id)).then((found) => {
       if (!alive) return;
-      setApproval(found); setSelected(found.default_selection ?? []); setView(found.candidates?.[0]?.id ?? '');
+      setApproval(found);
+      if (reselect) {
+        const activeIds = (found.candidates ?? [])
+          .filter((c) => {
+            const existing = run.routes.find((r) => r.id === c.id || r.id === `F${(round ?? '').replace(/^r/, '')}_${c.id}`);
+            return existing && existing.status !== 'paused' && existing.status !== 'refuted';
+          })
+          .map((c) => c.id);
+        setSelected(activeIds);
+        setRetryIds([]);
+      } else {
+        setSelected(found.default_selection ?? []);
+      }
+      setView(found.candidates?.[0]?.id ?? '');
     }, (e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
-  }, [run.id, round]);
+  }, [run.id, round, reselect]);
   const storyRound = approval?.round ?? round;
   const [story, setStory] = useState<Step1Story | null>(null);
   useEffect(() => {
@@ -49,7 +65,45 @@ export function ApprovalWorkbench({ run, onDone, round, sidebarWidth = 248 }: { 
   const flagged = picked.filter((c) => c.precheck.length > 0 || c.duplicate_of);
   const pending = approval?.pending && !round;
   const toggle = (id: string) => setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  const toggleRetry = (id: string) => setRetryIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+
+  const addList = reselect ? candidates.filter((c) => selected.includes(c.id) && !routeFor(c.id)).map((c) => c.id) : [];
+  const pauseList = reselect
+    ? candidates
+        .map((c) => ({ id: c.id, route: routeFor(c.id) }))
+        .filter((x) => x.route && x.route.status === 'active' && !selected.includes(x.id))
+        .map((x) => x.route!.id)
+    : [];
+  const resumeList = reselect
+    ? candidates
+        .map((c) => ({ id: c.id, route: routeFor(c.id) }))
+        .filter((x) => x.route && (x.route.status === 'paused' || x.route.status === 'refuted') && selected.includes(x.id))
+        .map((x) => x.route!.id)
+    : [];
+  const hasReselectChanges = addList.length > 0 || retryIds.length > 0 || pauseList.length > 0 || resumeList.length > 0;
+
   const submit = async () => {
+    if (reselect) {
+      const lines: string[] = [];
+      if (addList.length) lines.push(t('新增进化方案：{ids}', { ids: addList.join('、') }));
+      if (retryIds.length) lines.push(t('从基线重开重试：{ids}', { ids: retryIds.join('、') }));
+      if (resumeList.length) lines.push(t('恢复继续进化：{ids}', { ids: resumeList.join('、') }));
+      if (pauseList.length) lines.push(t('暂停进化：{ids}', { ids: pauseList.join('、') }));
+      if (run.state === 'finished') lines.push(t('当前研究已完成，确认后将重新打开并继续进化'));
+      if (!(await confirm(lines.join('\n')))) return;
+      setBusy(true); setError('');
+      try {
+        await api.selectProposals(run.id, {
+          round: storyRound,
+          add: addList,
+          retry: retryIds,
+          pause: pauseList,
+          resume: resumeList,
+        });
+        onDone();
+      } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      return;
+    }
     const lines = [t('确认以下方案进入实施与评测，{ids}', { ids: selected.join('、') })];
     if (selected.length !== budget) lines.push(t('路线数 {n} / {b}', { b: budget, n: selected.length }));
     if (flagged.length) lines.push(t('预检异常 {ids}', { ids: flagged.map((c) => c.id).join('、') }));
@@ -57,6 +111,12 @@ export function ApprovalWorkbench({ run, onDone, round, sidebarWidth = 248 }: { 
     setBusy(true); setError('');
     try { await api.approve(run.id, selected); onDone(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
+  const routeStatusLabel = (status: string) => ({
+    active: '进行中',
+    paused: '已暂停',
+    refuted: '已否定',
+    success: '已达标',
+  }[status] ?? status);
   return <div className="workbench approval-workbench" style={{ gridTemplateColumns: `minmax(0, 1fr) 6px ${viewer.width}px` }}>
     <div className="wb-main stack">
       <a className="back-link" href="#/">← {t('返回首页')}</a>
@@ -66,26 +126,53 @@ export function ApprovalWorkbench({ run, onDone, round, sidebarWidth = 248 }: { 
       {error && <ErrorNote error={error} />}
       {pending && <div className="note note-warn"><strong>{t('等你确认')}</strong></div>}
       <RunFlow run={run} />
-      {round && <div className="note note-muted">{t('历史提案（只读）')}</div>}
+      {round && !reselect && <div className="note note-muted">{t('历史提案（只读）')}</div>}
+      {reselect && <div className="note note-muted">{t('可勾选未选方案加入进化，取消/重新勾选已选方案以暂停或恢复继续，或点击「从头重试」基于基线重开路线')}</div>}
       <section className="stack" style={{ gap: 8 }}><div className="section-head"><h2>{t('候选方案')}</h2></div>
         <ProposalExceptions items={approval?.proposal_exceptions} />
         {!approval && !error && <p className="muted">{t('正在读取…')}</p>}
-        <div className="table-wrap candidate-table"><table><thead><tr><th></th><th>{t('方案')}</th><th>{t('小测')}</th><th>{t('评分')}</th><th>{t('资源估计')}</th><th>{t('质询')}</th><th>{t('预检')}</th></tr></thead><tbody>
-          {candidates.map((c) => <tr key={c.id} className={`clickable${candidate?.id === c.id ? ' selected-row' : ''}`} tabIndex={0}
-            onClick={() => { setView(c.id); setTab('detail'); }} onKeyDown={(e) => { if (e.key === 'Enter') { setView(c.id); setTab('detail'); } }}>
-            <td><input type="checkbox" aria-label={t('选择 {id}', { id: c.id })} checked={selected.includes(c.id)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(c.id)} /></td>
-            <td><strong className="mono">{c.id}</strong><div>{c.title}</div>{c.review_disagreement && <span className="note-warn">{t('评审分歧')}</span>}</td><td><PretestResult test={c.pretest} /></td><td>{scoreText(c.score)}</td>
-            <td className="small">{shorten(c.resource_estimate, 60)}</td>
-            <td className="small">{t('致命 {n}', { n: c.critiques.fatal })}</td><td><span className={c.precheck.length ? 'tone-bad-text' : 'tone-good-text'}>{t(c.precheck.length ? '✕ 未通过' : '✓ 通过')}</span></td>
-          </tr>)}
+        <div className="table-wrap candidate-table"><table><thead><tr><th></th><th>{t('方案')}</th>{reselect && <th>{t('状态与重试')}</th>}<th>{t('小测')}</th><th>{t('评分')}</th><th>{t('资源估计')}</th><th>{t('质询')}</th><th>{t('预检')}</th></tr></thead><tbody>
+          {candidates.map((c) => {
+            const existing = reselect ? routeFor(c.id) : undefined;
+            const retries = reselect ? retriesFor(c.id) : [];
+            const retrying = retryIds.includes(c.id);
+            const isSuccess = existing?.status === 'success';
+            return <tr key={c.id} className={`clickable${candidate?.id === c.id ? ' selected-row' : ''}`} tabIndex={0}
+              onClick={() => { setView(c.id); setTab('detail'); }} onKeyDown={(e) => { if (e.key === 'Enter') { setView(c.id); setTab('detail'); } }}>
+              <td><input type="checkbox" aria-label={t('选择 {id}', { id: c.id })} checked={selected.includes(c.id)} disabled={isSuccess} onClick={(e) => e.stopPropagation()} onChange={() => toggle(c.id)} /></td>
+              <td><strong className="mono">{c.id}</strong><div>{c.title}</div>{c.review_disagreement && <span className="note-warn">{t('评审分歧')}</span>}</td>
+              {reselect && <td className="small" onClick={(e) => e.stopPropagation()}>
+                {existing ? <div className="actions" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <span className="tag">{t(routeStatusLabel(existing.status))}</span>
+                  {retries.length > 0 && <span className="muted">{t('已重试 {n} 次', { n: retries.length })}</span>}
+                  <button type="button" className={retrying ? 'primary' : ''} disabled={busy} onClick={() => toggleRetry(c.id)}>
+                    {retrying ? t('✓ 将从头重试') : t('从头重试')}
+                  </button>
+                </div> : <span className="muted">{selected.includes(c.id) ? t('将加入进化') : t('未选择')}</span>}
+              </td>}
+              <td><PretestResult test={c.pretest} /></td><td>{scoreText(c.score)}</td>
+              <td className="small">{shorten(c.resource_estimate, 60)}</td>
+              <td className="small">{t('致命 {n}', { n: c.critiques.fatal })}</td><td><span className={c.precheck.length ? 'tone-bad-text' : 'tone-good-text'}>{t(c.precheck.length ? '✕ 未通过' : '✓ 通过')}</span></td>
+            </tr>;
+          })}
         </tbody></table></div>
       </section>
       <div className="approval-bottom card">
-        <div><strong>{t('已选 {n} 个', { n: selected.length })}：{selected.join('、') || '—'}</strong>
+        {reselect ? <div>
+          <strong>{hasReselectChanges ? t('待提交变更') : t('尚未修改选择')}</strong>
+          {addList.length > 0 && <p className="small">{t('新增进化方案：{ids}', { ids: addList.join('、') })}</p>}
+          {retryIds.length > 0 && <p className="small">{t('从基线重开重试：{ids}', { ids: retryIds.join('、') })}</p>}
+          {resumeList.length > 0 && <p className="small">{t('恢复继续进化：{ids}', { ids: resumeList.join('、') })}</p>}
+          {pauseList.length > 0 && <p className="small">{t('暂停进化：{ids}', { ids: pauseList.join('、') })}</p>}
+        </div> : <div><strong>{t('已选 {n} 个', { n: selected.length })}：{selected.join('、') || '—'}</strong>
           <p className="small muted">{t(selected.length === budget ? '路线数已匹配' : '路线数 {n} / {b}', { b: budget, n: selected.length })}</p>
-          {flagged.length > 0 && <p className="small tone-bad-text">{t('预检异常 {ids}', { ids: flagged.map((c) => c.id).join('、') })}</p>}</div>
-        <div className="actions"><a className="button" href="#/">{t('稍后决定')}</a>{pending && <button type="button" className="primary" disabled={busy || !selected.length || !current?.connected} onClick={submit}>{busy ? t('正在提交…') : t('确认并开始进化')}</button>}</div>
-        {!current?.connected && pending && <span className="small muted">{t('执行环境未连接')}</span>}
+          {flagged.length > 0 && <p className="small tone-bad-text">{t('预检异常 {ids}', { ids: flagged.map((c) => c.id).join('、') })}</p>}</div>}
+        <div className="actions">
+          <a className="button" href="#/">{t('稍后决定')}</a>
+          {pending && <button type="button" className="primary" disabled={busy || !selected.length || !current?.connected} onClick={submit}>{busy ? t('正在提交…') : t('确认并开始进化')}</button>}
+          {reselect && <button type="button" className="primary" disabled={busy || !hasReselectChanges || !current?.connected} onClick={submit}>{busy ? t('正在提交…') : t('确认更新方案')}</button>}
+        </div>
+        {!current?.connected && (pending || reselect) && <span className="small muted">{t('执行环境未连接')}</span>}
       </div>
       {/* the page is for choosing: how the candidates came about stays folded below the decision */}
       {story && <details className="card"><summary>{t('调研过程')} · {storyRound && <span>{t('第 {n} 轮', { n: Number(storyRound.replace('r', '')) + 1 })}</span>}</summary><Step1StoryView story={story} t={t} /></details>}

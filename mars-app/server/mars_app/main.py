@@ -923,6 +923,32 @@ def proposal_round(run_id: str, round_name: str) -> dict[str, Any]:
     return {"enabled": True, "pending": False, **artifacts.approval(run, round_name, ranking, artifacts.contract(run))}
 
 
+class ProposalSelectionRequest(BaseModel):
+    round: str | None = None
+    add: list[str] = Field(default_factory=list)
+    retry: list[str] = Field(default_factory=list)
+    pause: list[str] = Field(default_factory=list)
+    resume: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/runs/{run_id}/proposals/select", status_code=202)
+def select_proposals(run_id: str, body: ProposalSelectionRequest) -> dict[str, Any]:
+    _run_dir(run_id)
+    api = _api()
+    if not hasattr(api, "update_proposals"):
+        raise HTTPException(503, "当前内核尚未提供重新选择方案接口，请更新 mars-core。")
+    return _control(
+        lambda: api.update_proposals(
+            run_id,
+            round_name=body.round,
+            add=body.add,
+            retry=body.retry,
+            pause=body.pause,
+            resume_routes=body.resume,
+        )
+    )
+
+
 def _control(action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     """Run a mars.api control call; its refusals (unknown run, already running, id taken) become 4xx."""
     try:

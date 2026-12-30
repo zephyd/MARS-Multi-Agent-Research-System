@@ -1485,6 +1485,46 @@ def default_selection(ranking, revised, routes):
     return chosen[:routes]
 
 
+def build_package(
+    run: Run,
+    round_: int,
+    revised: list[dict[str, Any]],
+    ranking: list[dict[str, Any]],
+    pid: str,
+    *,
+    manual_override: bool = False,
+    include_pretest: bool = True,
+) -> dict[str, Any]:
+    tests_path = f'{_dir(round_)}/pretest.json'
+    tests = (
+        {item['id']: item for item in run.load(tests_path).get('items', [])}
+        if include_pretest and run.has(tests_path)
+        else {}
+    )
+    item = next(r for r in revised if r["proposal"]["id"] == pid)
+    ranked = next(r for r in ranking if r["id"] == pid)
+    return {
+        "id": pid,
+        "round": round_,
+        "proposal": item["proposal"],
+        "rebuttals": item["rebuttals"],
+        "critiques": item["critiques"],
+        "score": ranked["score"],
+        'manual_override': bool(manual_override and ranked['precheck']),
+        **(
+            {
+                'pretested': tests[pid]['prepared'],
+                'pretest': tests[pid],
+            }
+            if tests.get(pid, {}).get('prepared')
+            else {}
+        ),
+        "proposal_ref": transfer(run, "proposal", item["proposal"])[0],
+        "critique_ref": transfer(run, "critique", item["critiques"])[0],
+        "review_ref": transfer(run, "review", ranked)[0],
+    }
+
+
 def handoff(
     run: Run,
     round_: int,
@@ -1510,35 +1550,9 @@ def handoff(
         if policy(run)['pretest'] or task_type(run) == 'configuration'
         else eligible[:routes]
     )
-    tests_path = f'{_dir(round_)}/pretest.json'
-    tests = {item['id']: item for item in run.load(tests_path).get('items', [])} if run.has(tests_path) else {}
-    packages = []
-    for pid in chosen:
-        item = next(r for r in revised if r["proposal"]["id"] == pid)
-        packages.append(
-            {
-                "id": pid,
-                "round": round_,
-                "proposal": item["proposal"],
-                "rebuttals": item["rebuttals"],
-                "critiques": item["critiques"],
-                "score": next(r["score"] for r in ranking if r["id"] == pid),
-                'manual_override': bool(
-                    approved_ids is not None and next(r['precheck'] for r in ranking if r['id'] == pid)
-                ),
-                **(
-                    {
-                        'pretested': tests[pid]['prepared'],
-                        'pretest': tests[pid],
-                    }
-                    if tests.get(pid, {}).get('prepared')
-                    else {}
-                ),
-                "proposal_ref": transfer(run, "proposal", item["proposal"])[0],
-                "critique_ref": transfer(run, "critique", item["critiques"])[0],
-                "review_ref": transfer(run, "review", next(r for r in ranking if r["id"] == pid))[0],
-            }
-        )
+    packages = [
+        build_package(run, round_, revised, ranking, pid, manual_override=approved_ids is not None) for pid in chosen
+    ]
     run.save(f"{_dir(round_)}/handoff.json", packages)
     if approved_ids is not None:
         from mars_memory.decisions import record

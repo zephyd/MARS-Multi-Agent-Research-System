@@ -2470,6 +2470,59 @@ class Evolver:
             if proposal is None:
                 continue
             routes.append(self.new_route({"id": identity, "proposal": proposal}))
+        added_selected = False
+        for request in controls.get("selected_proposals", []):
+            req_id = request.get("request")
+            if not req_id or any(r.get("request_id") == req_id for r in routes):
+                continue
+            if len(routes) >= int(self.budget.get("max_families", 8)):
+                continue
+            round_num = int(request.get("round", 0))
+            pid = str(request.get("proposal_id", "")).strip()
+            kind = request.get("kind", "add")
+            ranking_path = f"step1/r{round_num}/ranking.json"
+            judged_path = f"step1/r{round_num}/judged_proposals.json"
+            debate_path = f"step1/r{round_num}/debate.json"
+            if not pid or not self.run.has(ranking_path):
+                continue
+            ranking = self.run.load(ranking_path)
+            revised = self.run.load(judged_path if self.run.has(judged_path) else debate_path)
+            if not any(r["id"] == pid for r in ranking) or not any(r["proposal"]["id"] == pid for r in revised):
+                continue
+            existing_ids = {r["id"] for r in routes}
+            if kind == "retry":
+                n = 1
+                while f"{pid}-retry{n}" in existing_ids:
+                    n += 1
+                route_id = f"{pid}-retry{n}"
+            else:
+                if pid in existing_ids:
+                    continue
+                route_id = pid
+            from mars import step1 as _step1
+
+            package = _step1.build_package(
+                self.run,
+                round_num,
+                revised,
+                ranking,
+                pid,
+                manual_override=True,
+                include_pretest=(kind != "retry"),
+            )
+            package["id"] = route_id
+            route = self.new_route(package)
+            route["request_id"] = req_id
+            route["source_proposal_id"] = pid
+            routes.append(route)
+            added_selected = True
+            self.run.event(
+                "step2",
+                f"重新选择方案：{'重试 ' + pid + ' -> ' + route_id if kind == 'retry' else '加入 ' + route_id}",
+                family=route_id,
+            )
+        if added_selected:
+            self.run.save("step2/families.json", routes)
         for route in routes:
             paused = controls.get("families", {}).get(route["id"], self.run.has(f"step2/{route['id']}/STOP"))
             if route["status"] == "refuted" and controls.get("families", {}).get(route["id"]) is False:

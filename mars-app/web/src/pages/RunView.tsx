@@ -129,7 +129,11 @@ export function RunView({ id, sidebarWidth = 248 }: { id: string; sidebarWidth?:
   };
 
   if (!run) return <div className="page">{error ? <ErrorNote error={error} /> : <p className="muted">{t('正在读取 {id}…', { id })}</p>}</div>;
-  if (proposalRound) return <ApprovalWorkbench key={`${run.id}:${proposalRound ?? 'pending'}`} run={run} sidebarWidth={sidebarWidth} round={proposalRound === 'pending' ? undefined : proposalRound ?? undefined} onDone={() => { setProposalRound(null); refresh(); }} />;
+  const latestProposalRound = (run.step1 ?? []).filter((r) => (r.ranking?.length ?? 0) > 0).slice(-1)[0]?.round ?? run.step1_round ?? null;
+  const canReselect = Boolean(
+    current?.connected && latestProposalRound && run.kind !== 'implement' && ['running', 'stopped', 'finished'].includes(run.state),
+  );
+  if (proposalRound) return <ApprovalWorkbench key={`${run.id}:${proposalRound ?? 'pending'}`} run={run} sidebarWidth={sidebarWidth} round={proposalRound === 'pending' ? undefined : proposalRound ?? undefined} reselect={proposalRound !== 'pending' && canReselect} onDone={() => { setProposalRound(null); refresh(); }} />;
 
   const route = run.routes.find((r) => r.id === focus?.route) ?? null;
   const it = route?.iterations.find((x) => x.iteration === focus?.iteration) ?? null;
@@ -144,6 +148,7 @@ export function RunView({ id, sidebarWidth = 248 }: { id: string; sidebarWidth?:
       {run.task_error && <ErrorNote error={run.task_error} />}
       <div className="actions">
           {run.state === 'waiting_approval' && (!run.pending_node || run.pending_node.kind === 'proposals') && <button className="primary" onClick={() => setProposalRound('pending')}>{t('选择方案')}</button>}
+          {canReselect && <button onClick={() => setProposalRound(latestProposalRound)}>{t('重新选择方案')}</button>}
           {current?.connected && run.state === 'running' && <button disabled={busy} onClick={() => act('stop')}>{t('停止')}</button>}
           {current?.connected && run.state === 'stopped' && <button className="primary" disabled={busy} onClick={() => act('resume')}>{t('从检查点续跑')}</button>}
       </div>

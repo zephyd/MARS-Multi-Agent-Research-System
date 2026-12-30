@@ -1116,6 +1116,120 @@ def add_proposal(run_id: str, proposal: str, *, project_root: str | Path | None 
     _wake_research(run_id, project_root)
 
 
+def update_proposals(
+    run_id: str,
+    *,
+    round_name: str | None = None,
+    add: builtins.list[str] | None = None,
+    retry: builtins.list[str] | None = None,
+    pause: builtins.list[str] | None = None,
+    resume_routes: builtins.list[str] | None = None,
+    project_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Re-select step1 proposals during or after evolution: add unselected, retry from baseline, or pause/resume."""
+    import yaml
+    from mars.control import edit
+    from mars.graph import reopen_for_proposals
+
+    path = _research_path(run_id, project_root)
+    if round_name:
+        if not round_name.startswith("r") or not round_name[1:].isdigit():
+            raise ValueError("提案轮次格式不正确")
+        round_num = int(round_name[1:])
+    else:
+        rounds = sorted(
+            (
+                int(p.name[1:])
+                for p in (path / "step1").glob("r*")
+                if p.is_dir() and p.name[1:].isdigit() and (p / "ranking.json").is_file()
+            ),
+            reverse=True,
+        )
+        if not rounds:
+            raise ValueError("当前研究还没有可供选择的提案")
+        round_num = rounds[0]
+        round_name = f"r{round_num}"
+
+    ranking_file = path / "step1" / round_name / "ranking.json"
+    if not ranking_file.is_file():
+        raise ValueError(f"提案轮次 {round_name} 不存在评审排序")
+    ranking = json.loads(ranking_file.read_text(encoding="utf-8"))
+    valid_ids = {item["id"] for item in ranking if isinstance(item, dict) and item.get("id")}
+
+    add_ids = builtins.list(dict.fromkeys(s.strip() for s in (add or []) if s and s.strip()))
+    retry_ids = builtins.list(dict.fromkeys(s.strip() for s in (retry or []) if s and s.strip()))
+    pause_ids = builtins.list(dict.fromkeys(s.strip() for s in (pause or []) if s and s.strip()))
+    resume_ids = builtins.list(dict.fromkeys(s.strip() for s in (resume_routes or []) if s and s.strip()))
+
+    if not (add_ids or retry_ids or pause_ids or resume_ids):
+        raise ValueError("请至少选择一项方案变更（新增、重试、恢复或暂停）")
+    unknown = [pid for pid in (*add_ids, *retry_ids) if pid not in valid_ids]
+    if unknown:
+        raise ValueError(f"包含当前轮次不存在的方案：{', '.join(unknown)}")
+
+    families_file = path / "step2" / "families.json"
+    existing_routes = json.loads(families_file.read_text(encoding="utf-8")) if families_file.is_file() else []
+    existing_ids = {r["id"] for r in existing_routes if isinstance(r, dict) and r.get("id")}
+    add_ids = [pid for pid in add_ids if pid not in existing_ids]
+
+    contract = yaml.safe_load((path / "contract.yaml").read_text(encoding="utf-8")) or {}
+    base_max = int((contract.get("budget") or {}).get("max_families", 8))
+
+    with edit(path) as data:
+        selected = data.setdefault("selected_proposals", [])
+        pending_count = sum(1 for item in selected if not any(r.get("request_id") == item.get("request") for r in existing_routes))
+        for pid in add_ids:
+            selected.append({"proposal_id": pid, "round": round_num, "kind": "add", "request": str(time.time_ns())})
+        for pid in retry_ids:
+            selected.append({"proposal_id": pid, "round": round_num, "kind": "retry", "request": str(time.time_ns())})
+        families_ctrl = data.setdefault("families", {})
+        for rid in pause_ids:
+            families_ctrl[rid] = True
+        for rid in resume_ids:
+            families_ctrl[rid] = False
+        needed = len(existing_routes) + pending_count + len(add_ids) + len(retry_ids)
+        current_max = int((data.get("budget") or {}).get("max_families", base_max))
+        if needed > current_max:
+            data.setdefault("budget", {})["max_families"] = needed
+
+    restarted = False
+    running = _process(run_id, project_root)[0]
+    if not running:
+        st = status(run_id, project_root=project_root)
+        if st.get("phase") == "finished":
+            if reopen_for_proposals(path, _scope(project_root).root):
+                _task_for_run(
+                    "research",
+                    run_id,
+                    {
+                        "task": str(path / "contract.yaml"),
+                        "auto_approve": bool(contract.get("approval_mode") in ("ai", "ai_takeover")),
+                        "contract_confirmed": True,
+                    },
+                    project_root,
+                )
+                restarted = True
+        else:
+            if add_ids or retry_ids or resume_ids:
+                try:
+                    resume(run_id, project_root=project_root)
+                    restarted = True
+                except RuntimeError:
+                    _wake_research(run_id, project_root)
+            else:
+                _wake_research(run_id, project_root)
+
+    return {
+        "run_id": run_id,
+        "round": round_name,
+        "added": add_ids,
+        "retried": retry_ids,
+        "paused": pause_ids,
+        "resumed": resume_ids,
+        "restarted": restarted,
+    }
+
+
 def set_budget(run_id: str, values: dict, *, project_root: str | Path | None = None) -> None:
     from contextlib import ExitStack
     import yaml

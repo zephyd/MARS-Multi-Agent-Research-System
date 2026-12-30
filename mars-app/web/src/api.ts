@@ -858,5 +858,12 @@ export const api = {
   checkContract: (body: { yaml?: string; contract?: Record<string, unknown>; environment?: ExecutionEnvironment }) => post<{ contract: Record<string, unknown>; yaml: string; errors: string[]; review?: ContractReview }>('/api/contracts/check', body),
   saveContract: (pid: string, run_id: string, contract_yaml: string, human_approval: boolean) => post<{ path: string; saved: boolean }>(`/api/projects/${encodeURIComponent(pid)}/contracts`, { run_id, contract_yaml, human_approval }),
   proposals: (id: string, round: string) => request<Approval>(`/api/runs/${encodeURIComponent(id)}/proposals/${encodeURIComponent(round)}`),
+  selectProposals: (
+    id: string,
+    body: { round?: string; add?: string[]; retry?: string[]; pause?: string[]; resume?: string[] },
+  ) => post<{ run_id: string; round: string; added: string[]; retried: string[]; paused: string[]; resumed: string[]; restarted: boolean }>(
+    `/api/runs/${encodeURIComponent(id)}/proposals/select`,
+    body,
+  ),
   stopRoute: (id: string, route: string) => post<{ requested: boolean }>(`/api/runs/${encodeURIComponent(id)}/routes/${encodeURIComponent(route)}/stop`, {}),
 };

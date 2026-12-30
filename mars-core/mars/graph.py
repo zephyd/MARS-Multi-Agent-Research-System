@@ -482,7 +482,7 @@ def node_summary(state, config, run):
         'measured_round': measured,
         "stagnant": (0 if advanced else state.get("stagnant", 0) + 1) if measured else state.get('stagnant', 0),
     }
-    if any(f.get("success") for f in state["routes"]):
+    if any(f.get("success") and not f.get("prior_success") for f in state["routes"]):
         result["stop_reason"] = "training_target" if evolver.direct_training else "expected_confirmed"
     else:
         run.budget.check()
@@ -816,6 +816,71 @@ def resume_study(graph, config, run, request):
         clear_stop(directory)
         jobs.atomic_text(link, job)
         jobs.atomic_json(archive / 'started.json', request)
+
+
+def reopen_for_proposals(run_dir: Path, project_root: Path | None = None) -> bool:
+    """Re-open a completed study checkpoint so newly selected or retried proposals can evolve."""
+    import time as _time
+    import yaml
+    from mars import osutil
+    from mars.control import clear_stop, edit
+
+    if not (run_dir / "checkpoint.sqlite").is_file():
+        return False
+    with (run_dir / "run.lock").open("a+", encoding="utf-8") as handle:
+        osutil.lock(handle, blocking=True)
+        connection = None
+        try:
+            graph, connection = build(run_dir)
+            config = {
+                "configurable": {
+                    "thread_id": run_dir.name,
+                    "run_dir": str(run_dir),
+                    "project_root": str(project_root) if project_root else None,
+                }
+            }
+            snapshot = graph.get_state(config)
+            if not snapshot.values or (snapshot.next and not snapshot.values.get("result_level")):
+                return False
+            archive = run_dir / "continuations" / f"reselect-{_time.time_ns()}"
+            archive.mkdir(parents=True, exist_ok=True)
+            for name in ("report.md", "result.json", "timing.json", "budget_status.json", "step2/routes_final.json"):
+                path = run_dir / name
+                if path.is_file():
+                    shutil.copy2(path, archive / path.name)
+            routes = copy.deepcopy(snapshot.values.get("routes", []))
+            for route in routes:
+                if route.get("success"):
+                    route["prior_success"] = True
+            graph.update_state(
+                config,
+                {
+                    "routes": routes,
+                    "result_level": "",
+                    "stop_reason": "",
+                    "outcome": "",
+                    "stagnant": 0,
+                    "gate_action": {},
+                },
+                as_node="finish",
+            )
+            for name in ("report.md", "result.json", "step2/routes_final.json"):
+                (run_dir / name).unlink(missing_ok=True)
+            with edit(run_dir) as controls:
+                controls.pop("stop", None)
+                evolution_round = int(snapshot.values.get("evolution_round", 0))
+                contract = yaml.safe_load((run_dir / "contract.yaml").read_text(encoding="utf-8")) or {}
+                budget = {**(contract.get("budget") or {}), **(controls.get("budget") or {})}
+                max_rounds = int(budget.get("max_rounds", budget.get("max_iterations_per_route", 1000000)))
+                if evolution_round >= max_rounds:
+                    controls.setdefault("budget", {})["max_rounds"] = evolution_round + 2
+            with edit(run_dir, "timing.json") as timing:
+                timing.pop("finished_at", None)
+            clear_stop(run_dir)
+            return True
+        finally:
+            if connection:
+                connection.close()
 
 
 def after_finish(state):
