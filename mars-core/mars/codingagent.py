@@ -752,16 +752,27 @@ class CodingAgentSession:
         self._finish_tools()
         if getattr(self, 'activity', None) and self.activity.record['status'] == 'running':
             self.activity.finish(self.activity.record.get('output'), error='编码会话已结束')
-        if self.process is None:
-            return
-        with suppress(Exception):
-            if self.session_id:
-                await asyncio.wait_for(self.call("session/stop", {"sessionId": self.session_id}), 3)
-        self._terminate(signal.SIGTERM)
-        with suppress(Exception):
-            await asyncio.wait_for(self.process.wait(), 5)
-        self._terminate(getattr(signal, "SIGKILL", signal.SIGTERM))
+        try:
+            if self.process is None:
+                return
+            with suppress(Exception):
+                if self.session_id:
+                    await asyncio.wait_for(self.call("session/stop", {"sessionId": self.session_id}), 3)
+            self._terminate(signal.SIGTERM)
+            with suppress(Exception):
+                await asyncio.wait_for(self.process.wait(), 5)
+            self._terminate(getattr(signal, "SIGKILL", signal.SIGTERM))
+            with suppress(Exception):
+                await asyncio.wait_for(self.process.wait(), 2)
+        finally:
+            self._cleanup_runtime()
+
+    def _cleanup_runtime(self) -> None:
         (self.runtime_root / "provider.json").unlink(missing_ok=True)
+        for name in ("storage", "home"):
+            target = self.runtime_root / name
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
 
     def _terminate(self, sig: int) -> None:
         assert self.process is not None

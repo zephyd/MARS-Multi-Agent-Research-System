@@ -174,6 +174,33 @@ def test_portability_hooks(tmp_path: Path, monkeypatch) -> None:
     assert thinking_params({"model": "glm", "thinking": False})["extra_body"] == {"thinking": {"type": "disabled"}}
 
 
+def test_codingagent_close_cleans_ephemeral_runtime(tmp_path: Path) -> None:
+    import asyncio
+    from mars.codingagent import CodingAgentSession, runtime_environment
+
+    rt = tmp_path / "codingagent"
+    runtime_environment(rt, {"schemaVersion": 1})
+    (rt / "storage/cli/plugins").mkdir(parents=True)
+    (rt / "storage/cli/plugins/cache.bin").write_bytes(b"x" * 16)
+    (rt / "gateway").mkdir()
+    (rt / "gateway/log.jsonl").write_text("{}\n", encoding="utf-8")
+    (rt / "logs").mkdir()
+    (rt / "logs/app.log").write_text("ok\n", encoding="utf-8")
+    (rt / "codingagent.jsonl").write_text("{}\n", encoding="utf-8")
+    (rt / "recovery.json").write_text("{}\n", encoding="utf-8")
+
+    session = CodingAgentSession(tmp_path, rt, "http://127.0.0.1:1", "tok", "m", PermissionPolicy([tmp_path], []), rt / "codingagent.jsonl")
+    asyncio.run(session.close())
+
+    assert not (rt / "provider.json").exists()
+    assert not (rt / "storage").exists()
+    assert not (rt / "home").exists()
+    assert (rt / "codingagent.jsonl").is_file()
+    assert (rt / "recovery.json").is_file()
+    assert (rt / "gateway/log.jsonl").is_file()
+    assert (rt / "logs/app.log").is_file()
+
+
 def test_source_registry_json_engine(tmp_path: Path) -> None:
     import json
     from mars.research import Library
